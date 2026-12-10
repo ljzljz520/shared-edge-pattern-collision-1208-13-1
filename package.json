@@ -1,0 +1,20 @@
+{
+  "name": "nesting-table",
+  "version": "1.0.0",
+  "private": true,
+  "description": "二维排样台面：C++ 原生轮廓求交核心 + Canvas 拖拽实时冲突 + 逐边参考对账",
+  "scripts": {
+    "build": "make",
+    "verify": "./build/nestctl verify --report reports/verify.json",
+    "accept": "./build/nestctl accept --report reports/accept.json",
+    "bench": "./build/nestctl bench --pairs 800000 --threads 4 --reps 3 --report reports/bench.json",
+    "serve": "./build/nestctl serve --port 8080 --web web",
+    "acceptance": "bash scripts/acceptance.sh",
+    "drag-p95": "node scripts/drag_p95.mjs --url http://127.0.0.1:8123 --report reports/drag-p95.json",
+    "browser-smoke": "node scripts/browser_smoke.mjs",
+    "summary": "node scripts/summarize.mjs reports"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

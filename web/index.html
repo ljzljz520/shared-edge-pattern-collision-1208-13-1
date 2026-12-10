@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>二维排样台面 · 原生轮廓求交</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">▦</span>
+    <div class="brand-text">
+      <h1>二维排样台面</h1>
+      <p class="sub">C++17 原生轮廓相交 · 拖拽与批量同一求交内核 · 逐边参考版对账</p>
+    </div>
+  </div>
+  <nav class="mode-switch" role="tablist" aria-label="视图切换">
+    <button id="modeTable" class="mode-btn active" type="button">排样台面</button>
+    <button id="modeSamples" class="mode-btn" type="button">60 对样片</button>
+    <button id="modeBench" class="mode-btn" type="button">性能基准</button>
+  </nav>
+  <div class="top-actions">
+    <button id="btnExportSvg" class="btn ghost" type="button">导出 SVG 裁位</button>
+    <button id="btnExport" class="btn primary" type="button" disabled>导出裁位 JSON</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="stage-card">
+    <div class="stage-toolbar" id="tableToolbar">
+      <div class="legend">
+        <span><i class="sw sw-piece"></i>裁片</span>
+        <span><i class="sw sw-edge"></i>共边贴合 · 不报冲突</span>
+        <span><i class="sw sw-point"></i>顶点相触 · 不报冲突</span>
+        <span><i class="sw sw-conflict"></i>真实侵入 · 亮冲突</span>
+      </div>
+      <div class="view-tools">
+        <button id="zoomOut" class="icon-btn" type="button" title="缩小">−</button>
+        <span id="zoomLabel" class="zoom-label">100%</span>
+        <button id="zoomIn" class="icon-btn" type="button" title="放大">+</button>
+        <button id="fitView" class="btn small" type="button">复位视图</button>
+        <button id="autoDrag" class="btn small accent" type="button">自动拖测 300 帧</button>
+      </div>
+    </div>
+
+    <div class="canvas-wrap" id="tableView">
+      <canvas id="board"></canvas>
+      <div id="dragHud" class="drag-hud hidden"></div>
+      <div id="toast" class="toast hidden" role="status"></div>
+    </div>
+
+    <div class="samples-view hidden" id="samplesView">
+      <div class="view-head">
+        <div>
+          <h2>测试样片：贴共边 / 碰顶点 / 侵入 0.1mm 各 20 对</h2>
+          <p>判定只认正面积侵入；贴边与碰点必须保持静默。卡片描边颜色来自原生内核，角标为逐边参考版对账结果。</p>
+        </div>
+        <button id="btnVerify" class="btn primary" type="button">运行双引擎对账</button>
+      </div>
+      <div id="samplesSummary" class="samples-summary">尚未运行对账（也可在验收脚本中运行 <code>nestctl verify</code>）。</div>
+      <div id="samplesGrid" class="samples-grid"></div>
+    </div>
+
+    <div class="bench-view hidden" id="benchView">
+      <div class="view-head">
+        <div>
+          <h2>80 万对候选裁片性能硬账</h2>
+          <p>四核口径（4 工作线程），同一批确定性数据；参考版为单线程逐对枚举全部轮廓边。</p>
+        </div>
+        <button id="btnBench" class="btn primary" type="button">运行基准</button>
+      </div>
+      <div id="benchResult" class="bench-result">点击“运行基准”，或执行 <code>bash scripts/acceptance.sh</code> 查看完整报告。</div>
+    </div>
+  </section>
+
+  <aside class="side">
+    <section class="panel">
+      <h2>实时拖拽 <span class="pill" id="engineStatus">内核连接中…</span></h2>
+      <div class="metric-grid">
+        <div class="metric"><label>当前片</label><b id="mPiece">—</b></div>
+        <div class="metric"><label>局部候选</label><b id="mCand">—</b></div>
+        <div class="metric"><label>原生求交调用</label><b id="mCalls">—</b></div>
+        <div class="metric"><label>内核耗时</label><b id="mCoreUs">—</b></div>
+      </div>
+      <div class="perf-meter">
+        <div class="perf-row"><span>拖动更新 P50</span><b id="p50">—</b></div>
+        <div class="perf-row"><span>拖动更新 P95</span><b id="p95">—</b></div>
+        <div class="perf-bar"><i id="p95bar"></i></div>
+        <p class="hint">口径：提交姿势 → 原生求交响应 → Canvas 高亮绘制；验收门槛 P95 &lt; 35ms（另由 Node 脚本做 HTTP 口径复测）。</p>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>冲突警示 <span class="count-badge danger" id="conflictCount">0</span></h2>
+      <ul id="conflictList" class="pair-list">
+        <li class="empty">暂无冲突：贴边、碰点不会亮灯</li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>接触标记（非冲突）<span class="count-badge" id="contactCount">0</span></h2>
+      <ul id="contactList" class="pair-list">
+        <li class="empty">拖动裁片后在此显示共边 / 碰点</li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>排样与布区</h2>
+      <div id="sceneInfo" class="scene-info">载入中…</div>
+      <div class="panel-actions">
+        <button id="btnReloadScene" class="btn small block" type="button">重新载入验收场景</button>
+        <button id="btnBatch" class="btn small block" type="button">批量全量过检（同一原生内核）</button>
+      </div>
+    </section>
+  </aside>
+</main>
+
+<footer class="footer">
+  <span>原生核心：<code>src/nest/intersect.cpp</code>（精确整数谓词，µm 单位）</span>
+  <span>参考版：<code>src/nest/reference.cpp</code>（逐对逐边穷尽核查）</span>
+  <span>报告：<code>reports/*.json</code> · 一键验收 <code>bash scripts/acceptance.sh</code></span>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
