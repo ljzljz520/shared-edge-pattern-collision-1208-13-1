@@ -7,6 +7,7 @@
 
 #include "benchmark.hpp"
 #include "checks.hpp"
+#include "cutchecks.hpp"
 #include "dataset.hpp"
 #include "http.hpp"
 #include "json.hpp"
@@ -153,6 +154,28 @@ int cmdBench(const std::vector<std::string>& args) {
     return rep.ok ? 0 : 1;
 }
 
+int cmdCutPlan(const std::vector<std::string>& args) {
+    CommandResult cr = runCutPlanChecks();
+    const json::Value& r = cr.report;
+    std::cout << "== 一次性裁线单四闸门 ==\n";
+    const json::Value* gates = r.find("gates");
+    for (const auto& kv : gates->obj)
+        if (kv.second.type == json::Value::Bool)
+            std::cout << "  [" << (kv.second.b ? "PASS" : "FAIL") << "] " << kv.first << "\n";
+    const json::Value* g2 = r.find("g2NumberedPatterns");
+    std::cout << "40 份编号纸样：逐段/总长最大偏差 "
+              << g2->find("maxSegmentDevMm")->asNum() << " / "
+              << g2->find("totalDevMm")->asNum() << " mm（门槛 0.2mm）\n";
+    const json::Value* g4 = r.find("g4Perf");
+    std::cout << "双核 2000 片：原生 " << g4->find("nativeMs")->asNum()
+              << "ms vs 两两 " << g4->find("pairwiseMs")->asNum()
+              << "ms，提速 " << g4->find("speedup")->asNum() << " 倍"
+              << "（门槛 <1200ms、≥5 倍）\n";
+    std::cout << "结果: " << (cr.ok ? "PASS" : "FAIL") << "\n";
+    writeReport(flagStr(args, "--report", ""), r);
+    return cr.ok ? 0 : 1;
+}
+
 int cmdServe(const std::vector<std::string>& args) {
     uint16_t port = (uint16_t)flagInt(args, "--port", 8080);
     std::string webRoot = flagStr(args, "--web", "web");
@@ -256,6 +279,53 @@ int cmdServe(const std::vector<std::string>& args) {
                     std::lock_guard<std::mutex> lock(mtx);
                     return http::Response::json(200, engine.exportJsonString());
                 }
+                if (req.path == "/api/cut-ticket" && req.method == "GET") {
+                    std::lock_guard<std::mutex> lock(mtx);
+                    cut::CutTicket ticket = engine.buildCutTicket(4);
+                    return http::Response::json(
+                        200, json::stringify(engine.buildCutTicketJson(ticket)));
+                }
+                if (req.path == "/api/cut-ticket" && req.method == "POST") {
+                    std::string action = "build";
+                    std::string id;
+                    if (!req.body.empty()) {
+                        try {
+                            json::Value body = json::parse(req.body);
+                            if (const json::Value* v = body.find("action"))
+                                action = v->asString("build");
+                            if (const json::Value* v = body.find("id"))
+                                id = v->asString();
+                        } catch (...) {
+                            return http::Response::json(400,
+                                "{\"error\":\"bad json body\"}");
+                        }
+                    }
+                    std::lock_guard<std::mutex> lock(mtx);
+                    bool changed = true;
+                    if (action == "withdraw" && !id.empty()) {
+                        changed = engine.withdrawPiece(id);
+                    } else if (action == "restore" && !id.empty()) {
+                        changed = engine.restorePiece(id);
+                    } else if (action == "restore-all") {
+                        for (const std::string& wid : engine.withdrawnIds())
+                            engine.restorePiece(wid);
+                    }
+                    cut::CutTicket ticket = engine.buildCutTicket(4);
+                    json::Value resp = json::Value::objectOf({
+                        {"ok", json::Value(changed)},
+                        {"action", json::Value(action)},
+                        {"withdrawn", [&] {
+                            json::Value arr;
+                            arr.type = json::Value::Arr;
+                            for (const std::string& wid : engine.withdrawnIds())
+                                arr.arr.push_back(json::Value(wid));
+                            return arr;
+                        }()},
+                        {"ticket", engine.buildCutTicketJson(ticket)},
+                    });
+                    return http::Response::json(changed ? 200 : 409,
+                                                json::stringify(resp));
+                }
                 return http::Response::json(404, "{\"error\":\"unknown api route\"}");
             }
             return http::serveStaticFile(webRoot, req.path);
@@ -275,6 +345,7 @@ void printUsage() {
         << "  nestctl accept  [--report reports/accept.json]\n"
         << "  nestctl bench   [--pairs 800000] [--threads 4] [--reps 3]\n"
         << "                  [--report reports/bench.json]\n"
+        << "  nestctl cutplan [--report reports/cutplan.json]\n"
         << "  nestctl serve   [--port 8080] [--web web]\n";
 }
 
@@ -291,6 +362,7 @@ int main(int argc, char** argv) {
         if (cmd == "verify") return cmdVerify(args);
         if (cmd == "accept") return cmdAccept(args);
         if (cmd == "bench") return cmdBench(args);
+        if (cmd == "cutplan") return cmdCutPlan(args);
         if (cmd == "serve") return cmdServe(args);
         printUsage();
         return 2;

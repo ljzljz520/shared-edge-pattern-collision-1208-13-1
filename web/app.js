@@ -47,6 +47,8 @@ const state = {
   moveBusy: false,
   autoRunning: false,
   toastTimer: null,
+  cutTicket: null,
+  cutWithdrawn: [],
 };
 
 /* ---------------- 通用工具 ---------------- */
@@ -646,6 +648,7 @@ function drawLoop(now) {
     drawGrid(v);
     drawZones();
     drawPieces();
+    drawCutTicket();
     drawMarkers(now || 0);
   } else {
     drawLoadingHint();
@@ -685,6 +688,10 @@ function bindCanvasEvents() {
       const piece = state.scene.pieces.find((p) => p.id === id);
       state.selectedId = id;
       state.focusKey = null;
+      if (state.cutTicket) {
+        const withdrawn = state.cutWithdrawn.includes(id);
+        $('btnCutWithdraw').disabled = withdrawn;
+      }
       state.drag = {
         kind: 'piece', id, pointer: pos, dirty: false, moved: false,
         startWorld: w,
@@ -1025,6 +1032,135 @@ async function runAutoDrag() {
   }
 }
 
+/* ---------------- 一次性裁线单 ---------------- */
+
+function renderCutSummary() {
+  const t = state.cutTicket;
+  const status = $('cutStatus');
+  if (!t) {
+    status.textContent = '未生成';
+    $('cutSummary').textContent = '共边只领一刀，仅端点相接各自留边；撤回的片不参与领刀，邻片对应边保留。';
+    $('cutList').replaceChildren();
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = '点击“出裁线单”生成刀路';
+    $('cutList').appendChild(li);
+    $('btnCutWithdraw').disabled = true;
+    $('btnCutRestoreAll').disabled = true;
+    $('btnCutExport').disabled = true;
+    return;
+  }
+  const s = t.summary;
+  status.textContent = `刀路 ${s.cutCount} 条`;
+  $('cutSummary').innerHTML =
+    `共边单刀 <b style="color:var(--cyan)">${s.sharedCuts}</b> 条 · 覆盖原边 ${s.edgesCovered} 条`
+    + ` · 实际刀路总长 <b>${Number(s.totalKnifeLengthMm).toFixed(3)} mm</b>`
+    + (state.cutWithdrawn.length ? `<br>已撤回：<b>${state.cutWithdrawn.map(esc).join('、')}</b>（邻片对应边保留）` : '');
+  $('btnCutWithdraw').disabled =
+    !state.selectedId || state.cutWithdrawn.includes(state.selectedId);
+  $('btnCutRestoreAll').disabled = state.cutWithdrawn.length === 0;
+  $('btnCutExport').disabled = false;
+
+  const list = $('cutList');
+  list.replaceChildren();
+  const shared = t.cuts.filter((c) => c.shared);
+  const li0 = document.createElement('li');
+  li0.className = 'empty';
+  li0.textContent = shared.length
+    ? `共边归并 ${shared.length} 条（每条只切一刀）：`
+    : '当前无共边归并（含仅端点相接，边各自保留）';
+  list.appendChild(li0);
+  for (const c of shared) {
+    const li = document.createElement('li');
+    li.className = 'pair-item edge';
+    li.innerHTML = `<div class="pair-line"><span>刀 #${c.cutId} · ${c.pieces.map(esc).join(' ↔ ')}</span>`
+      + `<span class="pair-tag tag-edge">共边单刀</span></div>`
+      + `<div class="pair-meta">${Number(c.lengthMm).toFixed(3)} mm · 原边 ${c.sourceEdges.join(' / ')}</div>`;
+    list.appendChild(li);
+  }
+}
+
+async function fetchCutTicket(action, id) {
+  const body = action ? JSON.stringify({ action, id }) : null;
+  const { res, data } = await fetchJson('/api/cut-ticket', body ? {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body,
+  } : { method: 'GET' });
+  if (!res.ok || !data || !data.ticket) throw new Error((data && data.error) || ('HTTP ' + res.status));
+  state.cutTicket = data.ticket;
+  state.cutWithdrawn = data.withdrawn || [];
+  renderCutSummary();
+  return data;
+}
+
+async function runCutTicket() {
+  const btn = $('btnCutTicket');
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = '归并中…';
+  try {
+    await fetchCutTicket(null);
+    showToast(`裁线单已生成：${state.cutTicket.summary.cutCount} 条刀路，共边 ${state.cutTicket.summary.sharedCuts} 条只领一刀`, 'good');
+  } catch (e) {
+    showToast('裁线单生成失败：' + e.message, 'bad');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
+async function withdrawSelected() {
+  const id = state.selectedId;
+  if (!id) { showToast('先在台面点选要撤回的裁片', 'bad'); return; }
+  try {
+    await fetchCutTicket('withdraw', id);
+    showToast(`已撤回 ${id}：邻片对应边保留，未被一并删除`, 'good');
+  } catch (e) {
+    showToast('撤回失败：' + e.message, 'bad');
+  }
+}
+
+async function restoreAllCuts() {
+  try {
+    await fetchCutTicket('restore-all');
+    showToast('全部裁片已恢复，裁线单重新归并', 'good');
+  } catch (e) {
+    showToast('恢复失败：' + e.message, 'bad');
+  }
+}
+
+function exportCutTicket() {
+  if (!state.cutTicket) return;
+  downloadFile(`nest-cut-ticket-E${state.cutTicket.evalId}.json`,
+    JSON.stringify(state.cutTicket, null, 2), 'application/json;charset=utf-8');
+  showToast('裁线单 JSON 已导出', 'good');
+}
+
+function drawCutTicket() {
+  const t = state.cutTicket;
+  if (!t) return;
+  for (const c of t.cuts) {
+    const a = toScreen(c.fromMm[0], c.fromMm[1]);
+    const b = toScreen(c.toMm[0], c.toMm[1]);
+    ctx.save();
+    if (c.shared) {
+      ctx.strokeStyle = '#35d0c6';
+      ctx.lineWidth = 4.2;
+      ctx.setLineDash([10, 5]);
+    } else {
+      ctx.strokeStyle = 'rgba(255,209,102,0.9)';
+      ctx.lineWidth = 2.2;
+    }
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(a.sx, a.sy);
+    ctx.lineTo(b.sx, b.sy);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
 /* ---------------- 导出 ---------------- */
 
 function exportJson() {
@@ -1122,6 +1258,11 @@ function bindEvents() {
   $('autoDrag').addEventListener('click', runAutoDrag);
   $('btnExport').addEventListener('click', exportJson);
   $('btnExportSvg').addEventListener('click', exportSvg);
+
+  $('btnCutTicket').addEventListener('click', runCutTicket);
+  $('btnCutWithdraw').addEventListener('click', withdrawSelected);
+  $('btnCutRestoreAll').addEventListener('click', restoreAllCuts);
+  $('btnCutExport').addEventListener('click', exportCutTicket);
 
   $('conflictList').addEventListener('click', (e) => {
     const li = e.target.closest('.pair-item');

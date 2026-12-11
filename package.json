@@ -8,6 +8,7 @@
     "verify": "./build/nestctl verify --report reports/verify.json",
     "accept": "./build/nestctl accept --report reports/accept.json",
     "bench": "./build/nestctl bench --pairs 800000 --threads 4 --reps 3 --report reports/bench.json",
+    "cutplan": "./build/nestctl cutplan --report reports/cutplan.json",
     "serve": "./build/nestctl serve --port 8080 --web web",
     "acceptance": "bash scripts/acceptance.sh",
     "drag-p95": "node scripts/drag_p95.mjs --url http://127.0.0.1:8123 --report reports/drag-p95.json",

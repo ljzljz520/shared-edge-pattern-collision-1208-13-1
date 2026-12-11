@@ -81,6 +81,7 @@ void LayoutEngine::setPieces(std::vector<Piece> pieces) {
     for (int i = 0; i < (int)pieces_.size(); ++i)
         grid_.insert(i, pieces_[i].poly.box);
     latest_.clear();
+    withdrawn_.clear();
     evalSeq_ = 0;
     lastSnap_ = EvalSnapshot{};
 }
@@ -303,6 +304,96 @@ json::Value LayoutEngine::buildExportJson() const {
 
 std::string LayoutEngine::exportJsonString() const {
     return json::stringify(buildExportJson(), true);
+}
+
+std::vector<Piece> LayoutEngine::activePieces() const {
+    if (withdrawn_.empty()) return pieces_;
+    std::vector<Piece> active;
+    active.reserve(pieces_.size() - withdrawn_.size());
+    for (const Piece& pc : pieces_) {
+        if (std::find(withdrawn_.begin(), withdrawn_.end(), pc.id) == withdrawn_.end())
+            active.push_back(pc);
+    }
+    return active;
+}
+
+bool LayoutEngine::withdrawPiece(const std::string& id) {
+    if (findPiece(id) == nullptr) return false;
+    if (std::find(withdrawn_.begin(), withdrawn_.end(), id) != withdrawn_.end())
+        return false;
+    withdrawn_.push_back(id);
+    return true;
+}
+
+bool LayoutEngine::restorePiece(const std::string& id) {
+    auto it = std::find(withdrawn_.begin(), withdrawn_.end(), id);
+    if (it == withdrawn_.end()) return false;
+    withdrawn_.erase(it);
+    return true;
+}
+
+cut::CutTicket LayoutEngine::buildCutTicket(int threads) const {
+    std::vector<Piece> active = activePieces();
+    std::vector<Polygon> polys;
+    polys.reserve(active.size());
+    for (const Piece& pc : active) polys.push_back(pc.poly);
+    cut::CutTicket ticket = cut::buildCutPlanNative(polys, threads);
+    ticket.withdrawnIds = withdrawn_;
+    return ticket;
+}
+
+json::Value LayoutEngine::buildCutTicketJson(const cut::CutTicket& ticket) const {
+    std::vector<Piece> active = activePieces();
+    json::Value segArr;
+    segArr.type = json::Value::Arr;
+    for (const cut::CutSegment& s : ticket.segments) {
+        json::Value owners;
+        owners.type = json::Value::Arr;
+        json::Value ownerEdges;
+        ownerEdges.type = json::Value::Arr;
+        json::Value ownerNames;
+        ownerNames.type = json::Value::Arr;
+        for (size_t k = 0; k < s.owners.size(); ++k) {
+            int pi = s.owners[k];
+            const std::string& pid =
+                (pi >= 0 && pi < (int)active.size()) ? active[pi].id : std::string("?");
+            owners.arr.push_back(json::Value(pid));
+            ownerEdges.arr.push_back(json::Value((int64_t)s.ownerEdges[k]));
+            ownerNames.arr.push_back(
+                json::Value((pi >= 0 && pi < (int)active.size()) ? active[pi].name : ""));
+        }
+        segArr.arr.push_back(json::Value::objectOf({
+            {"cutId", json::Value((int64_t)s.id)},
+            {"fromMm", json::Value::arrayOf({mmJson(s.a.x), mmJson(s.a.y)})},
+            {"toMm", json::Value::arrayOf({mmJson(s.b.x), mmJson(s.b.y)})},
+            {"lengthMm", mmJson(s.lengthUm)},
+            {"shared", json::Value(s.shared)},
+            {"pieces", std::move(owners)},
+            {"pieceNames", std::move(ownerNames)},
+            {"sourceEdges", std::move(ownerEdges)},
+        }));
+    }
+
+    json::Value withdrawn;
+    withdrawn.type = json::Value::Arr;
+    for (const std::string& id : ticket.withdrawnIds)
+        withdrawn.arr.push_back(json::Value(id));
+
+    return json::Value::objectOf({
+        {"format", json::Value("nest-cut-ticket/v1")},
+        {"units", json::Value("mm")},
+        {"core", json::Value("nest.cut.nativeEdgeMerge")},
+        {"evalId", json::Value((int64_t)evalSeq_)},
+        {"activePieces", json::Value((int64_t)active.size())},
+        {"withdrawn", std::move(withdrawn)},
+        {"cuts", std::move(segArr)},
+        {"summary", json::Value::objectOf({
+            {"cutCount", json::Value((int64_t)ticket.segments.size())},
+            {"sharedCuts", json::Value((int64_t)ticket.sharedCount)},
+            {"edgesCovered", json::Value((int64_t)ticket.edgeCoverCount)},
+            {"totalKnifeLengthMm", mmJson(ticket.totalLengthUm)},
+        })},
+    });
 }
 
 } // namespace nest

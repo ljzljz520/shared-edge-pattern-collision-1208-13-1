@@ -113,6 +113,20 @@
         <button id="btnBatch" class="btn small block" type="button">批量全量过检（同一原生内核）</button>
       </div>
     </section>
+
+    <section class="panel">
+      <h2>一次性裁线单 <span class="pill" id="cutStatus">未生成</span></h2>
+      <div id="cutSummary" class="scene-info">共边只领一刀，仅端点相接各自留边；撤回的片不参与领刀，邻片对应边保留。</div>
+      <div class="panel-actions">
+        <button id="btnCutTicket" class="btn small block accent" type="button">出裁线单（原生共边归并）</button>
+        <button id="btnCutWithdraw" class="btn small block" type="button" disabled>撤回选中片</button>
+        <button id="btnCutRestoreAll" class="btn small block" type="button" disabled>全部恢复</button>
+        <button id="btnCutExport" class="btn small block" type="button" disabled>导出裁线单 JSON</button>
+      </div>
+      <ul id="cutList" class="pair-list">
+        <li class="empty">点击“出裁线单”生成刀路</li>
+      </ul>
+    </section>
   </aside>
 </main>
 

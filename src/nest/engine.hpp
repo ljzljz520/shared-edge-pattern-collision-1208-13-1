@@ -9,6 +9,7 @@
 #include "grid.hpp"
 #include "intersect.hpp"
 #include "json.hpp"
+#include "cutplan.hpp"
 
 namespace nest {
 
@@ -66,6 +67,14 @@ public:
     json::Value buildExportJson() const;
     std::string exportJsonString() const;
 
+    // 一次性裁线单：原生共边归并；撤回的片不参与领刀，但其邻片对应边保留。
+    cut::CutTicket buildCutTicket(int threads) const;
+    json::Value buildCutTicketJson(const cut::CutTicket& ticket) const;
+    bool withdrawPiece(const std::string& id);
+    bool restorePiece(const std::string& id);
+    const std::vector<std::string>& withdrawnIds() const { return withdrawn_; }
+    std::vector<Piece> activePieces() const;
+
     static std::string pairKey(const std::string& a, const std::string& b);
     static std::string resultIdFor(uint64_t evalId, const std::string& a, const std::string& b);
 
@@ -76,6 +85,7 @@ private:
 
     std::vector<Zone> zones_;
     std::vector<Piece> pieces_;
+    std::vector<std::string> withdrawn_;
     SpatialGrid grid_;
     std::map<std::string, PairEval> latest_;
     uint64_t evalSeq_ = 0;
